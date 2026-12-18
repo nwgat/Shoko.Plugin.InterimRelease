@@ -1,0 +1,92 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SOLUTION: Shoko.Plugin.InterimRelease.sln
+  PLUGIN_DIR: source/Shoko.Plugin.InterimRelease
+  OUTPUT_DIR: source/Shoko.Plugin.InterimRelease/bin/Release/net10.0
+  PLUGIN_NAME: Shoko.Plugin.InterimRelease
+
+jobs:
+  build:
+    name: Build (.NET 10)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore "${{ env.SOLUTION }}"
+
+      - name: Build (Release)
+        run: dotnet build "${{ env.SOLUTION }}" --configuration Release --no-restore
+
+      - name: Package plugin archive
+        id: package
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            RAW_VERSION="$(dotnet msbuild "${PLUGIN_DIR}/${PLUGIN_NAME}.csproj" -getProperty:Version)"
+            VERSION="v${RAW_VERSION}-${GITHUB_SHA::7}"
+          fi
+
+          ARCHIVE_NAME="${PLUGIN_NAME}-${VERSION}-any.zip"
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          (cd "${OUTPUT_DIR}" && zip -r "${GITHUB_WORKSPACE}/dist/${ARCHIVE_NAME}" .)
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "archive=${ARCHIVE_NAME}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PLUGIN_NAME }}-${{ steps.package.outputs.version }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.zip --clobber --repo "${GITHUB_REPOSITORY}"
+          else
+            gh release create "${TAG}" dist/*.zip --generate-notes --repo "${GITHUB_REPOSITORY}"
+          fi
