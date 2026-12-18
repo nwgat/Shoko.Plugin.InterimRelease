@@ -1,0 +1,45 @@
+<Project TreatAsLocalProperty="Version;InformationalVersion;TargetFramework" Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <OutputType>Library</OutputType>
+        <LangVersion>latest</LangVersion>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <Title>Shoko Interim Release Plugin</Title>
+        <Description>Creates temporary offline AniDB episode links for unrecognized video files by matching sibling files in the same folder, allowing Shoko to automatically replace them once AniDB returns a hash match.</Description>
+        <Authors>nwgat</Authors>
+        <RepositoryUrl>https://github.com/nwgat/Shoko.Plugin.InterimRelease</RepositoryUrl>
+        <Configurations>Debug;Release</Configurations>
+        <Platforms>AnyCPU;x64</Platforms>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <Nullable>enable</Nullable>
+        <EnableDynamicLoading>true</EnableDynamicLoading>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Plugin">
+        <PluginGenerateClass>true</PluginGenerateClass>
+        <PluginID>e4b8c3f1-7a92-4d6e-b51a-9f2c8d3e4a01</PluginID>
+        <PluginName>Interim Release</PluginName>
+        <PluginOverview>Temporarily links unrecognized files to local AniDB series using sibling files in the same folder until AniDB has an exact hash match.</PluginOverview>
+        <PluginNamespace>interim-release</PluginNamespace>
+        <PluginTags>offline,interim,sibling,fallback,anidb</PluginTags>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Optional dependency on Offline Importer so we reuse its parsing rules
+             and release group lookup when installed, while falling back to built-in
+             regex parsing when it is absent or disabled. -->
+        <PluginDependency Include="72a6ff39-2bff-534c-9216-d03cd38e7346" Version="^2.0.0" Optional="true" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Shoko.Abstractions" Version="$(ShokoAbstractionsVersion)" ExcludeAssets="runtime" />
+        <!-- Optional dependency: ship the contracts DLL without ExcludeAssets="runtime"
+             so the plugin still loads if Offline Importer is not installed. -->
+        <PackageReference Include="Shoko.Plugin.OfflineImporter.Abstractions" Version="$(OfflineImporterAbstractionsVersion)" />
+        <PackageReference Include="Shoko.BuildTools.Targets" Version="0.8.0" PrivateAssets="All" ExcludeAssets="runtime" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+</Project>
