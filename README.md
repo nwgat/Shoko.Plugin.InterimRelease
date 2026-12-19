@@ -5,7 +5,7 @@ A Shoko Server (.NET 10 / `Shoko.Abstractions` 6.0) release information plugin t
 ## How It Works
 
 1. **Offline folder scan & sibling matching**
-   - When Shoko runs a release search (during import or via **Actions → Scan Unrecognized Files (Interim Sibling Match)**), `InterimReleaseProvider` inspects other already-linked files sitting in the same directory.
+   - When Shoko runs a release search (during import, via **Settings → Scheduled Actions → Interim Release → Scan Unrecognized Files (Interim Sibling Match)**, or via `/api/v3/Action`), `InterimReleaseProvider` inspects other already-linked files sitting in the same directory.
    - It infers the parent AniDB anime ID from those local sibling records (ignoring temporary links created by this plugin itself so they never reinforce each other).
    - It parses the episode number/range from the filename using **`Shoko.Plugin.OfflineImporter.Abstractions`** when `Offline Importer` is installed and enabled (and falls back to built-in regex patterns otherwise).
    - It matches the parsed episode number/type against the local `IAnidbAnime.Episodes` list and emits a `ReleaseVideoCrossReference`—with **zero AniDB API calls**.
