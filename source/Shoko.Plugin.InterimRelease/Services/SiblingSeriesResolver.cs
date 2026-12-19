@@ -112,13 +112,22 @@ public class SiblingSeriesResolver
         }
 
         if (counts.Count == 0)
+        {
+            _logger.LogInformation(
+                "No linked AniDB siblings found in {Directory} for {FileName} (checked {CandidateCount} file(s) under prefix {Prefix}).",
+                directoryPrefix,
+                targetFile.FileName,
+                candidates.Count,
+                prefix
+            );
             return null;
+        }
 
         if (config.RequireUnambiguousSeries && counts.Count > 1)
         {
-            _logger.LogDebug(
-                "Multiple AniDB series ({Count}) found among siblings in {Directory} for {FileName}; skipping ambiguous folder.",
-                counts.Count,
+            _logger.LogInformation(
+                "Multiple AniDB series ({SeriesList}) found among siblings in {Directory} for {FileName}; skipping ambiguous folder.",
+                string.Join(", ", counts.Select(kvp => $"{kvp.Key}:{kvp.Value}")),
                 directoryPrefix,
                 targetFile.FileName
             );
@@ -128,17 +137,18 @@ public class SiblingSeriesResolver
         var best = counts.OrderByDescending(kvp => kvp.Value).First();
         if (best.Value < config.MinimumSiblingCount)
         {
-            _logger.LogDebug(
-                "Best sibling series {AnimeID} in {Directory} only has {Count} linked file(s), below minimum {Minimum}.",
+            _logger.LogInformation(
+                "Best sibling series {AnimeID} in {Directory} for {FileName} only has {Count} linked file(s), below minimum {Minimum}.",
                 best.Key,
                 directoryPrefix,
+                targetFile.FileName,
                 best.Value,
                 config.MinimumSiblingCount
             );
             return null;
         }
 
-        _logger.LogDebug(
+        _logger.LogInformation(
             "Inferred AniDB anime {AnimeID} for {FileName} from {Count} linked sibling(s) in {Directory}.",
             best.Key,
             targetFile.FileName,

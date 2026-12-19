@@ -106,7 +106,7 @@ public partial class EpisodeParser
 
         if (!parsed.Success || parsed.EpisodeStart <= 0 || parsed.EpisodeEnd <= 0)
         {
-            _logger.LogDebug(
+            _logger.LogInformation(
                 "OfflineImporter matcher did not extract an episode range for {FileName}. Falling back to regex.",
                 videoFile.FileName
             );
