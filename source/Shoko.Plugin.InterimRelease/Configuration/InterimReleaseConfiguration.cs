@@ -65,6 +65,15 @@ public class InterimReleaseConfiguration : IPluginConfiguration, IReleaseInfoPro
     public bool StoreExistingHashes { get; set; } = true;
 
     /// <summary>
+    /// Refresh the anime's metadata from AniDB when the parsed episode number
+    /// is missing from Shoko's local cache (useful when new episodes aired and
+    /// exist on AniDB, even if the file's ED2K hash is not yet known).
+    /// </summary>
+    [Display(Name = "Refresh Anime Metadata If Episode Missing", Description = "When a parsed episode is not found locally, refresh the AniDB anime metadata once (with cooldown) in case new episode entries were added. Respects AniDB HTTP bans.")]
+    [DefaultValue(true)]
+    public bool RefreshAnimeMetadataIfEpisodeMissing { get; set; } = true;
+
+    /// <summary>
     /// Minimum delay in hours before Shoko's missing-release scanner re-checks
     /// a temporarily linked file against higher-priority providers (e.g. AniDB).
     /// </summary>
