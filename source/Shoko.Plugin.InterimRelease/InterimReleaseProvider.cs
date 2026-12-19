@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -9,9 +10,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Shoko.Abstractions.Config;
+using Shoko.Abstractions.Exceptions;
 using Shoko.Abstractions.Extensions;
 using Shoko.Abstractions.Metadata;
 using Shoko.Abstractions.Metadata.Anidb;
+using Shoko.Abstractions.Metadata.Anidb.Enums;
+using Shoko.Abstractions.Metadata.Anidb.Services;
+using Shoko.Abstractions.Metadata.Enums;
 using Shoko.Abstractions.Metadata.Services;
 using Shoko.Abstractions.Video.Enums;
 using Shoko.Abstractions.Video.Hashing;
@@ -24,7 +29,7 @@ namespace Shoko.Plugin.InterimRelease;
 /// <summary>
 /// Release information provider that links unrecognized video files to local
 /// AniDB series by inspecting already-linked sibling files in the same folder
-/// and parsing episode numbers from the file name — with zero AniDB API calls.
+/// and parsing episode numbers from the file name.
 /// </summary>
 /// <remarks>
 /// Generated releases set <see cref="ReleaseInfo.DeferToNext"/> to <c>true</c>
@@ -44,14 +49,20 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
     /// </summary>
     public const string ProviderName = "Interim Release";
 
+    private static readonly TimeSpan RefreshCooldown = TimeSpan.FromMinutes(15);
+
     private static readonly JsonSerializerOptions MetadataJsonOptions = new()
     {
         Converters = { new JsonStringEnumConverter() },
     };
 
+    private readonly ConcurrentDictionary<int, DateTime> _lastRefreshAttempts = new();
+
     private readonly ILogger<InterimReleaseProvider> _logger;
 
     private readonly IMetadataService _metadataService;
+
+    private readonly IAnidbService _anidbService;
 
     private readonly SiblingSeriesResolver _siblingResolver;
 
@@ -69,7 +80,8 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
         parsing the episode number from the file name (reusing
         Shoko.Plugin.OfflineImporter.Abstractions when available).
 
-        No AniDB API calls are made. Links are marked provisional
+        Can optionally refresh stale local AniDB anime metadata when a parsed
+        episode is missing locally. Links are marked provisional
         (DeferToNext = true, PreventRescan = false) so Shoko automatically
         replaces them once AniDB returns an exact ED2K hash match.
     """;
@@ -85,6 +97,7 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
     public InterimReleaseProvider(
         ILogger<InterimReleaseProvider> logger,
         IMetadataService metadataService,
+        IAnidbService anidbService,
         SiblingSeriesResolver siblingResolver,
         EpisodeParser episodeParser,
         ConfigurationProvider<InterimReleaseConfiguration> configurationProvider
@@ -92,19 +105,20 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
     {
         _logger = logger;
         _metadataService = metadataService;
+        _anidbService = anidbService;
         _siblingResolver = siblingResolver;
         _episodeParser = episodeParser;
         _configurationProvider = configurationProvider;
     }
 
     /// <inheritdoc/>
-    public Task<ReleaseInfo?> GetReleaseInfoForVideo(ReleaseInfoContext context, CancellationToken cancellationToken)
+    public async Task<ReleaseInfo?> GetReleaseInfoForVideo(ReleaseInfoContext context, CancellationToken cancellationToken)
     {
         var (video, isAutomatic) = context;
         var config = _configurationProvider.Load();
 
         if (isAutomatic && !config.EnableAutoMatch)
-            return Task.FromResult<ReleaseInfo?>(null);
+            return null;
 
         foreach (var file in video.Files)
         {
@@ -142,21 +156,30 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
                 continue;
             }
 
-            var matchedEpisodes = anime.Episodes
-                .Where(ep => ep.Type == parsed.EpisodeType && ep.EpisodeNumber >= parsed.EpisodeStart && ep.EpisodeNumber <= parsed.EpisodeEnd)
-                .OrderBy(ep => ep.EpisodeNumber)
-                .ToList();
+            var matchedEpisodes = FindMatchingEpisodes(anime, parsed.EpisodeType, parsed.EpisodeStart, parsed.EpisodeEnd);
+
+            if (matchedEpisodes.Count == 0 && config.RefreshAnimeMetadataIfEpisodeMissing)
+            {
+                var refreshed = await TryRefreshAnimeMetadataAsync(siblingMatch.AnidbAnimeId, file.FileName, cancellationToken).ConfigureAwait(false);
+                if (refreshed is not null)
+                {
+                    anime = refreshed;
+                    matchedEpisodes = FindMatchingEpisodes(anime, parsed.EpisodeType, parsed.EpisodeStart, parsed.EpisodeEnd);
+                }
+            }
 
             if (matchedEpisodes.Count == 0)
             {
+                var localSummary = DescribeLocalEpisodes(anime, parsed.EpisodeType);
                 _logger.LogInformation(
-                    "No local {EpisodeType} episode(s) in range {Start}-{End} found for AniDB anime {AnimeID} ({FileName}, parser: {ParserSource}).",
+                    "No local {EpisodeType} episode(s) in range {Start}-{End} found for AniDB anime {AnimeID} ({FileName}, parser: {ParserSource}, local: {LocalSummary}).",
                     parsed.EpisodeType,
                     parsed.EpisodeStart,
                     parsed.EpisodeEnd,
                     siblingMatch.AnidbAnimeId,
                     file.FileName,
-                    parsed.Source
+                    parsed.Source,
+                    localSummary
                 );
                 continue;
             }
@@ -210,10 +233,10 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
                 parsed.Source
             );
 
-            return Task.FromResult<ReleaseInfo?>(releaseInfo);
+            return releaseInfo;
         }
 
-        return Task.FromResult<ReleaseInfo?>(null);
+        return null;
     }
 
     /// <inheritdoc/>
@@ -266,5 +289,67 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
             return null;
 
         return TimeSpan.FromHours(config.RescanDelayHours);
+    }
+
+    private static List<IAnidbEpisode> FindMatchingEpisodes(IAnidbAnime anime, EpisodeType episodeType, int start, int end)
+        => anime.Episodes
+            .Where(ep => ep.Type == episodeType && ep.EpisodeNumber >= start && ep.EpisodeNumber <= end)
+            .OrderBy(ep => ep.EpisodeNumber)
+            .ToList();
+
+    private static string DescribeLocalEpisodes(IAnidbAnime anime, EpisodeType episodeType)
+    {
+        var numbers = anime.Episodes
+            .Where(ep => ep.Type == episodeType)
+            .Select(ep => ep.EpisodeNumber)
+            .Order()
+            .ToList();
+
+        return numbers.Count == 0
+            ? "none"
+            : $"{numbers[0]}-{numbers[^1]} ({numbers.Count} total)";
+    }
+
+    private async Task<IAnidbAnime?> TryRefreshAnimeMetadataAsync(int animeId, string fileName, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        if (_lastRefreshAttempts.TryGetValue(animeId, out var lastAttempt) && now - lastAttempt < RefreshCooldown)
+        {
+            _logger.LogInformation(
+                "Skipping AniDB metadata refresh for anime {AnimeID} ({FileName}); last attempt was at {LastAttempt:u} (cooldown: {CooldownMinutes}m).",
+                animeId,
+                fileName,
+                lastAttempt,
+                RefreshCooldown.TotalMinutes
+            );
+            return null;
+        }
+
+        _lastRefreshAttempts[animeId] = now;
+        _logger.LogInformation(
+            "Refreshing AniDB metadata for anime {AnimeID} because parsed episode for {FileName} is missing locally.",
+            animeId,
+            fileName
+        );
+
+        try
+        {
+            var method = AnidbRefreshMethod.Cache | AnidbRefreshMethod.Remote | AnidbRefreshMethod.SkipSupplementaryUpdate;
+            return await _anidbService.RefreshAnimeByID(animeId, method, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AnidbHttpBannedException ex)
+        {
+            _logger.LogWarning(ex, "AniDB HTTP is currently banned; could not refresh metadata for anime {AnimeID} ({FileName}).", animeId, fileName);
+            return null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to refresh AniDB metadata for anime {AnimeID} ({FileName}).", animeId, fileName);
+            return null;
+        }
     }
 }
