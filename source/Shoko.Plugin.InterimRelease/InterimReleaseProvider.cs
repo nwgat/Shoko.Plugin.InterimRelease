@@ -124,7 +124,7 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
 
             if (anime is null)
             {
-                _logger.LogDebug(
+                _logger.LogInformation(
                     "Local AniDB metadata for anime {AnimeID} is not available; skipping interim link for {FileName}.",
                     siblingMatch.AnidbAnimeId,
                     file.FileName
@@ -135,7 +135,7 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
             var parsed = _episodeParser.Parse(file);
             if (parsed is null)
             {
-                _logger.LogDebug(
+                _logger.LogInformation(
                     "Could not parse episode number from {FileName}; skipping interim link.",
                     file.FileName
                 );
@@ -149,13 +149,14 @@ public class InterimReleaseProvider : IReleaseInfoProvider<InterimReleaseConfigu
 
             if (matchedEpisodes.Count == 0)
             {
-                _logger.LogDebug(
-                    "No local {EpisodeType} episode(s) in range {Start}-{End} found for AniDB anime {AnimeID} ({FileName}).",
+                _logger.LogInformation(
+                    "No local {EpisodeType} episode(s) in range {Start}-{End} found for AniDB anime {AnimeID} ({FileName}, parser: {ParserSource}).",
                     parsed.EpisodeType,
                     parsed.EpisodeStart,
                     parsed.EpisodeEnd,
                     siblingMatch.AnidbAnimeId,
-                    file.FileName
+                    file.FileName,
+                    parsed.Source
                 );
                 continue;
             }
